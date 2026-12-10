@@ -47,6 +47,42 @@ mvn verify                       # build all modules and run all tests
 mvn -pl api-service -am verify   # build one application (and the modules it depends on)
 ```
 
+## Local infrastructure (Docker Compose)
+
+```bash
+docker compose up -d          # PostgreSQL + Kafka (KRaft) + one-shot topic creation
+docker compose ps -a          # postgres/kafka "healthy", kafka-init "exited (0)"
+./scripts/smoke-test-kafka.sh # connectivity, produce/consume round-trip, psql check
+docker compose down           # stop (data kept in named volumes)
+docker compose down -v        # stop AND delete all local data
+```
+
+| Service | Host address | Notes |
+|---|---|---|
+| PostgreSQL 17.12 | `localhost:5433` (db/user `ftp`) | Host port 5433 avoids clashing with a local Postgres; set `POSTGRES_PORT` to change it |
+| Kafka 4.2.2 (KRaft) | `localhost:9092` | Containers use `kafka:29092` |
+
+> **Single broker = no broker fault tolerance.** Topics use replication factor 1. If the broker
+> stops, Kafka is unavailable until it restarts. Multi-broker replication is out of scope.
+
+### Kafka topics
+
+| Topic | Partitions | Purpose |
+|---|---|---|
+| `transactions.created` | 3 | Accepted transaction events, keyed by `accountId` |
+| `transactions.created.DLT` | 3 | Events that could not be processed after retries |
+
+Topics are created by `scripts/create-topics.sh` (`--if-not-exists`, safe to re-run with
+`docker compose up kafka-init`). Broker auto-creation of topics is disabled.
+
+Manual Kafka commands:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --describe --topic transactions.created
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:29092 \
+  --topic transactions.created --from-beginning --formatter-property print.key=true --formatter-property print.partition=true
+```
+
 ## Status
 
 Built milestone by milestone. Sections below are completed as each milestone lands.
