@@ -1,0 +1,35 @@
+# --- Local-only documents (never committed) ---
+financial_transaction_processing_project_guide.md
+design_decisions.md
+CLAUDE.md
+*:Zone.Identifier
+
+# --- Maven / Java ---
+target/
+*.class
+*.jar
+*.war
+hs_err_pid*
+.mvn/wrapper/maven-wrapper.jar
+
+# --- IDEs ---
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.swp
+.DS_Store
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Experiment output ---
+experiments/results/
