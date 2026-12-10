@@ -83,6 +83,58 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
   --topic transactions.created --from-beginning --formatter-property print.key=true --formatter-property print.partition=true
 ```
 
+## Transaction API (api-service)
+
+```bash
+docker compose up -d
+mvn -pl api-service -am package -DskipTests
+java -jar api-service/target/api-service-0.1.0-SNAPSHOT.jar     # http://localhost:8080
+```
+
+**Create a transaction**
+
+```bash
+curl -i -X POST localhost:8080/api/v1/transactions -H 'Content-Type: application/json' -d '{
+  "transactionId": "txn-100001",
+  "idempotencyKey": "request-100001",
+  "accountId": "acct-2001",
+  "type": "DEBIT",
+  "amount": 42.75,
+  "currency": "CAD",
+  "merchant": "Example Grocery",
+  "occurredAt": "2026-12-10T15:00:00Z"
+}'
+```
+
+| Response | When |
+|---|---|
+| `201 Created` + `Location` | New transaction accepted (status `ACCEPTED`) |
+| `200 OK` + `Idempotent-Replayed: true` | Same idempotency key **and** same content: the original is returned, nothing new is created |
+| `400 Bad Request` | Validation failed or malformed JSON (RFC 9457 problem detail with an `errors` array) |
+| `409 Conflict` | Idempotency key reused with different content, or `transactionId` already used |
+| `422 Unprocessable Content` | Well-formed, but the account does not exist or uses another currency |
+
+**Read a transaction:** `curl localhost:8080/api/v1/transactions/txn-100001` (404 if unknown)
+
+| Status | Meaning |
+|---|---|
+| `ACCEPTED` | Validated and stored. Nothing downstream has happened yet |
+| `PENDING_PROCESSING` | Event published to Kafka, waiting for the ledger |
+| `PROCESSED` | Applied to the account ledger |
+| `REJECTED` | Ledger refused it for a business reason (e.g. insufficient funds) |
+| `PROCESSING_FAILED` | Permanent technical failure (dead-lettered) |
+
+Synthetic accounts `acct-1000` … `acct-2999` are seeded with 5,000.00 CAD each.
+
+## Database schema (Flyway, owned by api-service)
+
+| Table | Key constraints |
+|---|---|
+| `accounts` | PK `account_id`; `currency IN ('CAD')` |
+| `transactions` | PK `transaction_id`; UNIQUE `idempotency_key`; FK → `accounts`; `amount > 0`; `type IN (DEBIT, CREDIT)`; valid `status` |
+
+Money is `NUMERIC(19,4)` in SQL and `BigDecimal` in Java.
+
 ## Status
 
 Built milestone by milestone. Sections below are completed as each milestone lands.

@@ -1,3 +1,20 @@
 spring:
   application:
     name: api-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${POSTGRES_DB:ftp}
+    username: ${POSTGRES_USER:ftp}
+    password: ${POSTGRES_PASSWORD:ftp_local_dev_only}
+    hikari:
+      maximum-pool-size: 10
+  flyway:
+    # api-service owns the shared schema. Consumers run with Flyway disabled.
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    deserialization:
+      # Reject unknown JSON fields instead of ignoring them, e.g. a client-supplied "balance".
+      fail-on-unknown-properties: true
+
+server:
+  port: ${API_PORT:8080}
