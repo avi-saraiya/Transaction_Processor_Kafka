@@ -1,3 +1,38 @@
 spring:
   application:
     name: ledger-consumer
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${POSTGRES_DB:ftp}
+    username: ${POSTGRES_USER:ftp}
+    password: ${POSTGRES_PASSWORD:ftp_local_dev_only}
+    hikari:
+      maximum-pool-size: 5
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ledger-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # A brand-new group starts at the beginning of the topic, so events published before the
+      # ledger first started are not skipped.
+      auto-offset-reset: earliest
+      # Offsets are committed by Spring only after our code acknowledges, never on a timer.
+      enable-auto-commit: false
+      properties:
+        # Hand out partitions incrementally on rebalance, without stopping the whole group.
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    listener:
+      # The listener calls Acknowledgment.acknowledge() AFTER the DB transaction commits.
+      # MANUAL: acknowledged offsets are committed together after the records of a poll are handled.
+      ack-mode: manual
+      # One consumer thread per partition of transactions.created (3).
+      concurrency: ${LEDGER_CONCURRENCY:3}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+server:
+  port: ${LEDGER_PORT:8081}

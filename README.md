@@ -132,6 +132,9 @@ Synthetic accounts `acct-1000` … `acct-2999` are seeded with 5,000.00 CAD each
 |---|---|
 | `accounts` | PK `account_id`; `currency IN ('CAD')` |
 | `transactions` | PK `transaction_id`; UNIQUE `idempotency_key`; FK → `accounts`; `amount > 0`; `type IN (DEBIT, CREDIT)`; valid `status` |
+| `outbox_events` | PK `event_id`; partial index on unpublished rows |
+| `ledger_entries` | UNIQUE `transaction_id` (applied at most once); FK → `transactions`, `accounts`; `amount > 0` |
+| `accounts.balance` | `CHECK (balance >= 0)` |
 
 Money is `NUMERIC(19,4)` in SQL and `BigDecimal` in Java.
 
@@ -171,6 +174,25 @@ docker compose exec postgres psql -U ftp -d ftp -c \
     where parked_at is not null"
 # Metrics
 curl localhost:8080/actuator/metrics/outbox.events.pending
+```
+
+## Ledger consumer (ledger-consumer)
+
+```bash
+java -jar ledger-consumer/target/ledger-consumer-0.1.0-SNAPSHOT.jar   # http://localhost:8081/actuator/health
+```
+
+* Consumer group **`ledger-service`**, 3 listener threads (one per partition), manual acknowledgement.
+* For each event, in **one** PostgreSQL transaction: lock the account, check the event against the stored
+  transaction, skip it if already applied, otherwise insert a `ledger_entries` row, update the balance and
+  mark the transaction `PROCESSED`. A debit that would make the balance negative is `REJECTED`.
+* The Kafka offset is acknowledged **only after** the DB transaction commits. Redelivery is harmless.
+* Metrics: `ledger.events{outcome=applied|rejected|duplicate}`, `ledger.processing.duration`.
+
+```bash
+# Consumer group position and lag
+docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:29092 \
+  --describe --group ledger-service
 ```
 
 ## Status
