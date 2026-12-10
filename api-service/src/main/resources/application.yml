@@ -15,6 +15,45 @@ spring:
     deserialization:
       # Reject unknown JSON fields instead of ignoring them, e.g. a client-supplied "balance".
       fail-on-unknown-properties: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # The outbox payload is already JSON, so key and value are sent as plain strings.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # Wait until all in-sync replicas have the record before treating it as sent.
+      acks: all
+      properties:
+        # The idempotent producer stops broker-side duplicates caused by the producer's OWN
+        # retries. It does not cover re-publishing after an app crash: the outbox crash window remains.
+        enable.idempotence: true
+        # Must stay <= 5 with idempotence, so per-partition order holds across retries.
+        max.in.flight.requests.per.connection: 5
+        linger.ms: 5
+        request.timeout.ms: 10000
+        # Upper bound on one send, including the producer's internal retries.
+        delivery.timeout.ms: 15000
+        # How long send() may block waiting for metadata when the broker is down.
+        max.block.ms: 10000
+
+outbox:
+  publisher:
+    enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
+    poll-interval-ms: 200
+    batch-size: 100
+    # Must exceed the worst-case batch duration (max.block + delivery.timeout).
+    lease: PT60S
+    send-timeout: PT20S
+    initial-backoff: PT1S
+    max-backoff: PT60S
+    # After this many failed attempts the row is parked: kept, not deleted, and waiting for an operator.
+    max-attempts: 50
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
 
 server:
   port: ${API_PORT:8080}

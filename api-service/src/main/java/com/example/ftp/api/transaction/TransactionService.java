@@ -1,14 +1,19 @@
 package com.example.ftp.api.transaction;
 
 import com.example.ftp.api.account.AccountRepository;
+import com.example.ftp.api.outbox.OutboxRepository;
+import com.example.ftp.events.Topics;
+import com.example.ftp.events.TransactionCreatedEvent;
 import com.example.ftp.api.transaction.Exceptions.ConflictException;
 import com.example.ftp.api.transaction.Exceptions.TransactionNotFoundException;
 import com.example.ftp.api.transaction.Exceptions.UnprocessableTransactionException;
 import java.time.Instant;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Business logic for accepting transactions, including idempotent request handling.
@@ -19,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>Fast path: if the idempotency key exists, it is either a replay or a conflict.</li>
  *   <li>Check that the account exists and its currency matches (422 otherwise).</li>
  *   <li>INSERT ... ON CONFLICT DO NOTHING inside a DB transaction.</li>
+ *   <li>In the SAME DB transaction, insert the TransactionCreated outbox row (transactional outbox).
+ *       Both rows commit together or neither does. Kafka is not contacted here.</li>
  *   <li>If nothing was inserted, a concurrent request won the race or the transactionId is taken:
  *       re-read and decide between replay and conflict.</li>
  * </ol>
@@ -30,10 +37,15 @@ public class TransactionService {
 
     private final TransactionRepository transactions;
     private final AccountRepository accounts;
+    private final OutboxRepository outbox;
+    private final JsonMapper json;
 
-    public TransactionService(TransactionRepository transactions, AccountRepository accounts) {
+    public TransactionService(TransactionRepository transactions, AccountRepository accounts,
+            OutboxRepository outbox, JsonMapper json) {
         this.transactions = transactions;
         this.accounts = accounts;
+        this.outbox = outbox;
+        this.json = json;
     }
 
     /** Result of a create call: the stored transaction and whether this call created it. */
@@ -68,6 +80,7 @@ public class TransactionService {
 
         if (transactions.insertIfAbsent(toInsert)) {
             Transaction saved = transactions.findById(request.transactionId()).orElseThrow();
+            writeOutboxEvent(saved);
             log.info("Transaction accepted transactionId={} accountId={} type={}",
                     saved.transactionId(), saved.accountId(), saved.type());
             return new CreateResult(saved, true);
@@ -86,6 +99,14 @@ public class TransactionService {
     public Transaction get(String transactionId) {
         return transactions.findById(transactionId)
                 .orElseThrow(() -> new TransactionNotFoundException(transactionId));
+    }
+
+    /** Same DB transaction as the business row. Replays never reach this, so no duplicate event row. */
+    private void writeOutboxEvent(Transaction saved) {
+        UUID eventId = UUID.randomUUID();
+        TransactionCreatedEvent event = TransactionEvents.created(saved, eventId);
+        outbox.insert(eventId, saved.transactionId(), Topics.TRANSACTIONS_CREATED, saved.accountId(),
+                event.eventType(), event.schemaVersion(), json.writeValueAsString(event));
     }
 
     private CreateResult replayOrConflict(Transaction existing, String requestHash) {

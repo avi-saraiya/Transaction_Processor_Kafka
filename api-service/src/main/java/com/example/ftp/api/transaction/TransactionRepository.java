@@ -58,6 +58,20 @@ public class TransactionRepository {
         return rows == 1;
     }
 
+    /**
+     * ACCEPTED → PENDING_PROCESSING once the event is on Kafka. The {@code status = 'ACCEPTED'} guard
+     * keeps a status from moving backwards. The ledger may already have marked the transaction
+     * PROCESSED before the publisher gets here.
+     */
+    public void markPendingProcessing(String transactionId) {
+        jdbc.sql("""
+                        UPDATE transactions SET status = 'PENDING_PROCESSING', updated_at = now()
+                         WHERE transaction_id = :id AND status = 'ACCEPTED'
+                        """)
+                .param("id", transactionId)
+                .update();
+    }
+
     public Optional<Transaction> findById(String transactionId) {
         return jdbc.sql(SELECT_COLUMNS + " WHERE transaction_id = :id")
                 .param("id", transactionId)

@@ -135,6 +135,44 @@ Synthetic accounts `acct-1000` … `acct-2999` are seeded with 5,000.00 CAD each
 
 Money is `NUMERIC(19,4)` in SQL and `BigDecimal` in Java.
 
+## Transactional outbox and event publishing
+
+`POST` writes the transaction **and** an `outbox_events` row in one PostgreSQL transaction. A
+scheduled publisher inside api-service then:
+
+1. **claims** due rows with `FOR UPDATE SKIP LOCKED` and a 60s lease (safe with several instances),
+2. **sends** each to `transactions.created` with key = `accountId` (`acks=all`, idempotent producer),
+3. **records** the outcome: success sets `published_at` and moves the transaction to
+   `PENDING_PROCESSING`; failure schedules a retry with exponential backoff (1s doubling to 60s).
+   After 50 failed attempts the row is **parked** (kept, never deleted).
+
+Delivery is **at-least-once**. A crash or timeout between the Kafka ack and the DB update causes
+a re-publish with the same `eventId`, so consumers must be idempotent.
+
+Event (`TransactionCreated`, schema version 1), with headers `eventId`, `eventType`, `schemaVersion`:
+
+```json
+{"eventId":"d7cacee6-...","eventType":"TransactionCreated","schemaVersion":1,
+ "transactionId":"txn-100001","accountId":"acct-2001","type":"DEBIT","amount":42.75,
+ "currency":"CAD","merchant":"Example Grocery","occurredAt":"2026-12-10T15:00:00Z",
+ "publishedAt":"2026-12-10T15:00:01.123Z"}
+```
+
+Outbox operations:
+
+```bash
+# Backlog / parked rows
+docker compose exec postgres psql -U ftp -d ftp -c \
+  "select count(*) filter (where published_at is null and parked_at is null) pending,
+          count(*) filter (where parked_at is not null) parked from outbox_events"
+# Re-queue parked rows once the cause is fixed
+docker compose exec postgres psql -U ftp -d ftp -c \
+  "update outbox_events set parked_at = null, attempt_count = 0, next_attempt_at = now()
+    where parked_at is not null"
+# Metrics
+curl localhost:8080/actuator/metrics/outbox.events.pending
+```
+
 ## Status
 
 Built milestone by milestone. Sections below are completed as each milestone lands.
