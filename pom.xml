@@ -21,6 +21,7 @@
 
     <modules>
         <module>common-events</module>
+        <module>consumer-support</module>
         <module>api-service</module>
         <module>ledger-consumer</module>
         <module>fraud-consumer</module>
@@ -37,6 +38,11 @@
             <dependency>
                 <groupId>com.example.ftp</groupId>
                 <artifactId>common-events</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.example.ftp</groupId>
+                <artifactId>consumer-support</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

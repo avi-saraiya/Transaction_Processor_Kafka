@@ -42,12 +42,15 @@ class LedgerFailureIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired KafkaTemplate<String, String> kafka;
     @Autowired KafkaContainer kafkaContainer;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     @Test
     void dbFailureAfterBalanceUpdateRollsBackAndEventIsRedeliveredAndAppliedOnce() throws Exception {
         LedgerTestSupport support = new LedgerTestSupport(jdbc, kafka);
         String account = "acct-1200";
         BigDecimal before = support.balance(account);
+        double retriesBefore = meters.get("consumer.retries").counter().count();
+        double dltBefore = meters.get("consumer.dead.letters").tag("classification", "transient").counter().count();
         TransactionCreatedEvent event = support.givenTransaction(account, TransactionType.CREDIT, "77.00");
 
         // Fail at the LAST step of the DB transaction, after the entry insert and the balance update,
@@ -63,6 +66,10 @@ class LedgerFailureIntegrationTest {
         await().atMost(Duration.ofSeconds(30))
                 .until(() -> "PROCESSED".equals(support.status(event.transactionId())));
 
+        // Transient failure: retried twice (counted), succeeded on attempt 3, never dead-lettered.
+        assertThat(meters.get("consumer.retries").counter().count() - retriesBefore).isEqualTo(2);
+        assertThat(meters.get("consumer.dead.letters").tag("classification", "transient").counter().count())
+                .isEqualTo(dltBefore);
         verify(repository, atLeast(3)).markTransaction(eq(event.transactionId()), eq("PROCESSED"), any());
         assertThat(support.entryCount(event.transactionId())).isEqualTo(1);
         // Two failed attempts, both rolled back: the balance moved exactly once.

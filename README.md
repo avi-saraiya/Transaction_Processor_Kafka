@@ -22,7 +22,8 @@ See [docs/architecture.md](docs/architecture.md) for the architecture.
 
 ```text
 pom.xml              Maven multi-module parent (pins versions via Spring Boot parent)
-common-events/       Shared event contract (plain Java records + topic names)
+common-events/       Shared event contract: records, topic/header names, parser + validator
+consumer-support/    Shared consumer failure policy: classification, retries, dead-letter topic
 api-service/         REST API + transactional outbox + outbox publisher (owns DB schema)
 ledger-consumer/     Consumer group "ledger-service": simulated account ledger
 fraud-consumer/      Consumer group "fraud-service": educational fraud rules
@@ -217,6 +218,31 @@ java -jar fraud-consumer/target/fraud-consumer-0.1.0-SNAPSHOT-exec.jar   # http:
   Score (capped at 100) ≥ 70 → `HIGH_RISK`, ≥ 40 → `REVIEW`, otherwise `LOW_RISK`. The rules that fired are stored in `reason`.
 * Results are advisory. They do **not** block the ledger (see design notes).
 * Metrics: `fraud.evaluations{decision}`, `fraud.events.duplicate`, `fraud.processing.duration`.
+
+## Retries and the dead-letter topic
+
+Both consumers share one failure policy (`consumer-support`):
+
+| Failure | Examples | Handling |
+|---|---|---|
+| **Business outcome** | insufficient funds | Stored as `REJECTED` and acknowledged. Not an error |
+| **Transient** | DB connection lost, lock timeout, deadlock (by SQLSTATE `08xxx`, `40001`, `40P01`, `55P03`, `57014`, …), duplicate-key race | Retried **in place**: 0.5s, 1s, 2s, 4s; then dead-lettered |
+| **Permanent** | malformed JSON, missing fields, unsupported `schemaVersion`, event contradicts stored transaction, constraint violation | Dead-lettered immediately, no retries |
+
+Dead-lettered records go to `transactions.created.DLT` with the **original key and payload** plus diagnostic headers
+(`x-dlt-classification`, `x-dlt-error`, `x-dlt-original-*`, Spring's `kafka_dlt-*` incl. stack trace and
+consumer group). When the ledger dead-letters an event, the transaction becomes `PROCESSING_FAILED`.
+
+```bash
+./scripts/replay-dlt.sh list                       # what is in the DLT, which group failed, and why
+./scripts/replay-dlt.sh show <partition> <offset>  # all headers of one record
+./scripts/replay-dlt.sh replay <partition> <offset> # fix the cause first! asks for confirmation
+```
+
+Read the runbook first: [docs/runbooks/dead-letter-replay.md](docs/runbooks/dead-letter-replay.md).
+Replay is safe because every consumer is idempotent.
+
+Metrics: `consumer.retries`, `consumer.dead.letters{classification}`.
 
 ## Status
 

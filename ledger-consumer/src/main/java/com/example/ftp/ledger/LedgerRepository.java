@@ -29,22 +29,42 @@ public class LedgerRepository {
     }
 
     /**
-     * Locks the account row until the surrounding transaction ends. All work on one account is
+     * After the event was dead-lettered. It only replaces a NON-final status. A duplicate that fails
+     * after the transaction was already PROCESSED must not make the transaction look failed.
+     */
+    public void markProcessingFailed(String transactionId, String reason) {
+        jdbc.sql("""
+                        UPDATE transactions SET status = 'PROCESSING_FAILED', status_reason = :reason, updated_at = now()
+                         WHERE transaction_id = :id AND status IN ('ACCEPTED', 'PENDING_PROCESSING')
+                        """)
+                .param("reason", reason)
+                .param("id", transactionId)
+                .update();
+    }
+
+    /**
+     * Locks the account row until the surrounding transaction ends. All ledger work on one account is
      * serialised, even if two consumers briefly process the same partition during a rebalance.
      * The duplicate check that follows is therefore race-free.
+     *
+     * <p>{@code FOR NO KEY UPDATE}, not {@code FOR UPDATE}: we change the balance, never the key.
+     * The weaker lock still conflicts with other ledger work on this account, but NOT with the
+     * {@code FOR KEY SHARE} lock PostgreSQL takes when api-service inserts a transaction referencing
+     * this account (the foreign-key check). With FOR UPDATE, every ledger write would briefly block
+     * new API requests for the same account.
      */
     public Optional<AccountRow> lockAccount(String accountId) {
-        return jdbc.sql("SELECT account_id, currency, balance FROM accounts WHERE account_id = :id FOR UPDATE")
+        return jdbc.sql("SELECT account_id, currency, balance FROM accounts WHERE account_id = :id FOR NO KEY UPDATE")
                 .param("id", accountId)
                 .query((rs, n) -> new AccountRow(rs.getString(1), rs.getString(2), rs.getBigDecimal(3)))
                 .optional();
     }
 
-    /** Locks the transaction row. Always called AFTER lockAccount: a fixed lock order prevents deadlocks. */
+    /** Locks the transaction row (same weaker lock). Always called AFTER lockAccount: a fixed lock order prevents deadlocks. */
     public Optional<TransactionRow> lockTransaction(String transactionId) {
         return jdbc.sql("""
                         SELECT transaction_id, account_id, type, amount, currency, status
-                          FROM transactions WHERE transaction_id = :id FOR UPDATE
+                          FROM transactions WHERE transaction_id = :id FOR NO KEY UPDATE
                         """)
                 .param("id", transactionId)
                 .query((rs, n) -> new TransactionRow(rs.getString(1), rs.getString(2),
@@ -92,11 +112,16 @@ public class LedgerRepository {
                 .update();
     }
 
-    /** Moves a transaction to a final ledger outcome. Never overwrites an earlier final outcome. */
+    /**
+     * Moves a transaction to a final ledger outcome (PROCESSED / REJECTED). It never overwrites
+     * another final outcome, but it may replace PROCESSING_FAILED: that happens when a dead-lettered
+     * event is fixed and replayed successfully.
+     */
     public void markTransaction(String transactionId, String status, String reason) {
         jdbc.sql("""
                         UPDATE transactions SET status = :status, status_reason = :reason, updated_at = now()
-                         WHERE transaction_id = :id AND status IN ('ACCEPTED', 'PENDING_PROCESSING')
+                         WHERE transaction_id = :id
+                           AND status IN ('ACCEPTED', 'PENDING_PROCESSING', 'PROCESSING_FAILED')
                         """)
                 .param("status", status)
                 .param("reason", reason)

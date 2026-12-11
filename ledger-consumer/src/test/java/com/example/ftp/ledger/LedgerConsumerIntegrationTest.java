@@ -31,6 +31,7 @@ class LedgerConsumerIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired KafkaTemplate<String, String> kafka;
     @Autowired MeterRegistry meters;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
 
     LedgerTestSupport support;
 
@@ -212,14 +213,59 @@ class LedgerConsumerIntegrationTest {
                 "CAD", stored.merchant(), stored.occurredAt(), stored.publishedAt());
 
         support.publish(tampered);
-        // Until Milestone 6 adds a DLT, the default error handler retries, then logs and skips.
-        // A later event on the same partition proves the bad one was handled first.
+        // PERMANENT failure: dead-lettered immediately, without retries. A later event on the same
+        // partition proves the poison record did not block the partition.
         TransactionCreatedEvent marker = support.givenTransaction(account, TransactionType.CREDIT, "1.00");
         support.publish(marker);
         await().atMost(TIMEOUT).until(() -> "PROCESSED".equals(support.status(marker.transactionId())));
 
         assertThat(support.entryCount(stored.transactionId())).isZero();
-        assertThat(support.status(stored.transactionId())).isEqualTo("PENDING_PROCESSING");
+        assertThat(support.status(stored.transactionId())).isEqualTo("PROCESSING_FAILED");
         assertThat(support.balance(account)).isEqualByComparingTo(before.add(BigDecimal.ONE));
+    }
+
+    /**
+     * A REAL PostgreSQL lock timeout, with no mocks. Another session holds the account row for 3s,
+     * and the ledger runs with lock_timeout = 2s (application.yml). The first attempt fails with
+     * SQLSTATE 55P03, which is classified TRANSIENT and retried, and the retry succeeds.
+     * Regression test for a bug where Spring delivered this as UncategorizedSQLException and it was
+     * dead-lettered as PERMANENT.
+     */
+    @Test
+    void realLockTimeoutIsRetriedAsTransientAndThenSucceeds() throws Exception {
+        String account = "acct-1008";
+        BigDecimal before = support.balance(account);
+        double retriesBefore = meters.get("consumer.retries").counter().count();
+        double dltBefore = meters.get("consumer.dead.letters").tag("classification", "transient").counter().count()
+                + meters.get("consumer.dead.letters").tag("classification", "permanent").counter().count();
+
+        var locked = new java.util.concurrent.CountDownLatch(1);
+        Thread stuckSession = new Thread(() -> tx.executeWithoutResult(status -> {
+            jdbc.sql("SELECT 1 FROM accounts WHERE account_id = :a FOR NO KEY UPDATE").param("a", account)
+                    .query().listOfRows();
+            locked.countDown();
+            try {
+                Thread.sleep(3_000); // hold the row lock longer than the ledger's 2s lock_timeout
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        stuckSession.start();
+        locked.await();
+
+        // Inserting the transaction (FK to accounts → FOR KEY SHARE) is NOT blocked by FOR NO KEY UPDATE.
+        // Under the old FOR UPDATE this insert would have waited and failed after 2s.
+        TransactionCreatedEvent event = support.givenTransaction(account, TransactionType.CREDIT, "9.00");
+        support.publish(event);
+
+        await().atMost(TIMEOUT).until(() -> "PROCESSED".equals(support.status(event.transactionId())));
+        stuckSession.join();
+
+        assertThat(meters.get("consumer.retries").counter().count() - retriesBefore).isGreaterThanOrEqualTo(1);
+        assertThat(meters.get("consumer.dead.letters").tag("classification", "transient").counter().count()
+                + meters.get("consumer.dead.letters").tag("classification", "permanent").counter().count())
+                .as("nothing dead-lettered").isEqualTo(dltBefore);
+        assertThat(support.entryCount(event.transactionId())).isEqualTo(1);
+        assertThat(support.balance(account)).isEqualByComparingTo(before.add(new BigDecimal("9.00")));
     }
 }

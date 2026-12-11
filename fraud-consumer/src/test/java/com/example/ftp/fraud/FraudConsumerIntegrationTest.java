@@ -30,6 +30,7 @@ class FraudConsumerIntegrationTest {
     @Autowired KafkaTemplate<String, String> kafka;
     @Autowired JdbcClient jdbc;
     @Autowired MeterRegistry meters;
+    @Autowired org.testcontainers.kafka.KafkaContainer kafkaContainer;
     private final JsonMapper json = JsonMapper.builder().build();
 
     private TransactionCreatedEvent publish(String account, String amount, Instant occurredAt) {
@@ -111,5 +112,21 @@ class FraudConsumerIntegrationTest {
         publish(e);
         await().atMost(TIMEOUT).until(() -> meters.get("fraud.events.duplicate").counter().count() - before >= 2);
         assertThat(count(e.transactionId())).isEqualTo(1);
+    }
+
+    @Test
+    void malformedEventIsDeadLetteredWithFraudGroupAndConsumerContinues() {
+        double before = meters.get("consumer.dead.letters").tag("classification", "permanent").counter().count();
+        kafka.send(Topics.TRANSACTIONS_CREATED, "fraud-acct-7", "not-json-at-all").join();
+        var next = publish("fraud-acct-7", "1.00", T0);
+
+        awaitResult(next.transactionId()); // the partition was not blocked
+        await().atMost(TIMEOUT).until(() ->
+                meters.get("consumer.dead.letters").tag("classification", "permanent").counter().count() - before >= 1);
+
+        var dlt = com.example.ftp.fraud.DltReader.readOne(kafkaContainer.getBootstrapServers(),
+                r -> "not-json-at-all".equals(r.value()), TIMEOUT);
+        assertThat(DltReader.header(dlt, org.springframework.kafka.support.KafkaHeaders.DLT_ORIGINAL_CONSUMER_GROUP))
+                .isEqualTo("fraud-service");
     }
 }

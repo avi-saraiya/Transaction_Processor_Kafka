@@ -18,7 +18,11 @@ import org.springframework.context.annotation.Import;
 @Retention(RetentionPolicy.RUNTIME)
 @SpringBootTest(properties = {
         "spring.flyway.enabled=true",
-        "spring.flyway.locations=filesystem:../api-service/src/main/resources/db/migration"
+        "spring.flyway.locations=filesystem:../api-service/src/main/resources/db/migration",
+        // Fast retries keep the tests quick. Same policy, shorter waits.
+        "consumer.retry.initial-interval=50ms",
+        "consumer.retry.max-interval=200ms",
+        "consumer.retry.max-retries=3"
 })
 @Import(TestcontainersConfiguration.class)
 public @interface LedgerIntegrationTest {

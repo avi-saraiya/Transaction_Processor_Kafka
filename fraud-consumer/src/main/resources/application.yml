@@ -19,6 +19,13 @@ spring:
       enable-auto-commit: false
       properties:
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    producer:
+      # Used only to write dead-letter records.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
     listener:
       ack-mode: manual
       concurrency: ${FRAUD_CONCURRENCY:3}
@@ -43,6 +50,14 @@ fraud:
   decision:
     review-at: 40
     high-risk-at: 70
+
+# Bounded, blocking retries for TRANSIENT failures, then the dead-letter topic (consumer-support module).
+consumer:
+  retry:
+    initial-interval: 500ms
+    multiplier: 2.0
+    max-interval: 5s
+    max-retries: 4
 
 management:
   endpoints:

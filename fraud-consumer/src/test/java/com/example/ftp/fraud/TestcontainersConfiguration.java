@@ -29,4 +29,9 @@ public class TestcontainersConfiguration {
     NewTopic transactionsCreated() {
         return TopicBuilder.name(Topics.TRANSACTIONS_CREATED).partitions(3).replicas(1).build();
     }
+
+    @Bean
+    NewTopic transactionsCreatedDlt() {
+        return TopicBuilder.name(Topics.TRANSACTIONS_CREATED_DLT).partitions(3).replicas(1).build();
+    }
 }

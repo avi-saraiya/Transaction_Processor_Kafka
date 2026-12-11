@@ -34,6 +34,7 @@
 | Module | Responsibility |
 |---|---|
 | `common-events` | The event contract (`TransactionCreatedEvent`) and topic names. Plain Java so producer and consumers agree on one definition. |
+| `consumer-support` | Shared consumer failure policy: error classification, bounded retries, dead-letter publishing. |
 | `api-service` | REST API, validation, idempotency, transactional outbox, outbox publisher. Owns the database schema (Flyway). |
 | `ledger-consumer` | Consumer group `ledger-service`. Applies each transaction to the simulated ledger exactly once (idempotent). |
 | `fraud-consumer` | Consumer group `fraud-service`. Evaluates simple, deterministic, educational fraud rules. |

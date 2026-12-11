@@ -7,6 +7,10 @@ spring:
     password: ${POSTGRES_PASSWORD:ftp_local_dev_only}
     hikari:
       maximum-pool-size: 5
+      # Never wait forever for a row lock (e.g. an account locked by a stuck session). After 2s the
+      # statement fails with a lock-timeout error, which is classified TRANSIENT: retried with backoff,
+      # then dead-lettered.
+      connection-init-sql: "SET lock_timeout = '2s'"
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
@@ -21,12 +25,27 @@ spring:
       properties:
         # Hand out partitions incrementally on rebalance, without stopping the whole group.
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    producer:
+      # Used only to write dead-letter records.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
     listener:
       # The listener calls Acknowledgment.acknowledge() AFTER the DB transaction commits.
       # MANUAL: acknowledged offsets are committed together after the records of a poll are handled.
       ack-mode: manual
       # One consumer thread per partition of transactions.created (3).
       concurrency: ${LEDGER_CONCURRENCY:3}
+
+# Bounded, blocking retries for TRANSIENT failures, then the dead-letter topic (consumer-support module).
+consumer:
+  retry:
+    initial-interval: 500ms
+    multiplier: 2.0
+    max-interval: 5s
+    max-retries: 4
 
 management:
   endpoints:
