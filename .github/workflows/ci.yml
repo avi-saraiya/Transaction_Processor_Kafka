@@ -1,0 +1,42 @@
+# Continuous integration: unit tests first (fast feedback, no Docker), then the full suite
+# (integration tests with Testcontainers + end-to-end tests that run the three apps as processes).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Unit tests (no Docker)
+        run: mvn -B verify -DexcludedGroups=integration,e2e
+
+  full:
+    name: Integration + end-to-end tests
+    needs: unit
+    runs-on: ubuntu-latest   # has Docker, which Testcontainers needs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Full build and all tests
+        run: mvn -B verify
+      - name: Upload end-to-end process logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: e2e-tests/target/e2e-logs/

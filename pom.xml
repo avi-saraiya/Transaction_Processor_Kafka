@@ -26,6 +26,7 @@
         <module>ledger-consumer</module>
         <module>fraud-consumer</module>
         <module>load-generator</module>
+        <module>e2e-tests</module>
     </modules>
 
     <properties>

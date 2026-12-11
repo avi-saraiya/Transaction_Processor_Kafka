@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.example.ftp</groupId>
+        <artifactId>financial-transaction-platform</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>e2e-tests</artifactId>
+    <description>End-to-end tests: the three real executable jars run as separate OS processes against
+        Testcontainers PostgreSQL and Kafka. The tests use only the public REST API, Kafka and SQL.</description>
+
+    <dependencies>
+        <!-- The runnable app jars. Declared so Maven builds them first and the tests can launch them.
+             Exclusions keep their dependencies off this module's classpath. -->
+        <dependency>
+            <groupId>com.example.ftp</groupId>
+            <artifactId>api-service</artifactId>
+            <version>${project.version}</version>
+            <classifier>exec</classifier>
+            <scope>test</scope>
+            <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.example.ftp</groupId>
+            <artifactId>ledger-consumer</artifactId>
+            <version>${project.version}</version>
+            <classifier>exec</classifier>
+            <scope>test</scope>
+            <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.example.ftp</groupId>
+            <artifactId>fraud-consumer</artifactId>
+            <version>${project.version}</version>
+            <classifier>exec</classifier>
+            <scope>test</scope>
+            <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <e2e.jar.api>${project.basedir}/../api-service/target/api-service-${project.version}-exec.jar</e2e.jar.api>
+                        <e2e.jar.ledger>${project.basedir}/../ledger-consumer/target/ledger-consumer-${project.version}-exec.jar</e2e.jar.ledger>
+                        <e2e.jar.fraud>${project.basedir}/../fraud-consumer/target/fraud-consumer-${project.version}-exec.jar</e2e.jar.fraud>
+                        <e2e.logs>${project.build.directory}/e2e-logs</e2e.logs>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

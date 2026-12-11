@@ -28,6 +28,7 @@ api-service/         REST API + transactional outbox + outbox publisher (owns DB
 ledger-consumer/     Consumer group "ledger-service": simulated account ledger
 fraud-consumer/      Consumer group "fraud-service": educational fraud rules
 load-generator/      Synthetic workload generator for experiments
+e2e-tests/           End-to-end tests: the three real apps as processes + Testcontainers
 scripts/             Topic creation, load and replay scripts
 monitoring/          Prometheus and Grafana configuration
 docs/                Architecture, decision records, experiments, interview notes
@@ -243,6 +244,20 @@ Read the runbook first: [docs/runbooks/dead-letter-replay.md](docs/runbooks/dead
 Replay is safe because every consumer is idempotent.
 
 Metrics: `consumer.retries`, `consumer.dead.letters{classification}`.
+
+## Testing
+
+```bash
+mvn verify                                      # everything (~3.5 min, needs Docker)
+mvn verify -DexcludedGroups=integration,e2e     # unit tests only (~30 s, no Docker)
+mvn verify -Dgroups=integration                 # integration tests (Testcontainers)
+mvn -pl e2e-tests -am verify -Dgroups=e2e       # end-to-end (~1 min): 3 real app processes + containers
+```
+
+The end-to-end suite runs the actual executable jars as separate processes against real PostgreSQL and Kafka.
+It covers the full flow, client retries, overdraft rejection, a Kafka outage, a ledger `SIGKILL` and an API
+`SIGKILL` with unpublished outbox rows. See [docs/testing.md](docs/testing.md) for the suite structure and the
+full list of failure scenarios covered. CI: `.github/workflows/ci.yml` (unit job, then full job).
 
 ## Status
 
