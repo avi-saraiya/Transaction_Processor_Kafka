@@ -1,16 +1,14 @@
-package com.example.ftp.ledger;
+package com.example.ftp.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.example.ftp.events.InvalidEventException;
-import com.example.ftp.events.TransactionType;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
-class EventParserTest {
+class TransactionCreatedEventParserTest {
 
-    private final EventParser parser = new EventParser(JsonMapper.builder().build());
+    private final TransactionCreatedEventParser parser = new TransactionCreatedEventParser(JsonMapper.builder().build());
 
     private static String json(String overrides) {
         String base = """

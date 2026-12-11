@@ -45,6 +45,7 @@ docs/                Architecture, decision records, experiments, interview note
 ```bash
 mvn verify                       # build all modules and run all tests
 mvn -pl api-service -am verify   # build one application (and the modules it depends on)
+mvn package -DskipTests          # runnable jars: <module>/target/<module>-0.1.0-SNAPSHOT-exec.jar
 ```
 
 ## Local infrastructure (Docker Compose)
@@ -88,7 +89,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 ```bash
 docker compose up -d
 mvn -pl api-service -am package -DskipTests
-java -jar api-service/target/api-service-0.1.0-SNAPSHOT.jar     # http://localhost:8080
+java -jar api-service/target/api-service-0.1.0-SNAPSHOT-exec.jar     # http://localhost:8080
 ```
 
 **Create a transaction**
@@ -135,6 +136,7 @@ Synthetic accounts `acct-1000` … `acct-2999` are seeded with 5,000.00 CAD each
 | `outbox_events` | PK `event_id`; partial index on unpublished rows |
 | `ledger_entries` | UNIQUE `transaction_id` (applied at most once); FK → `transactions`, `accounts`; `amount > 0` |
 | `accounts.balance` | `CHECK (balance >= 0)` |
+| `fraud_results` | PK `transaction_id` (one result per transaction); score 0–100; decision `LOW_RISK`/`REVIEW`/`HIGH_RISK`; no FKs (fraud is independent) |
 
 Money is `NUMERIC(19,4)` in SQL and `BigDecimal` in Java.
 
@@ -179,7 +181,7 @@ curl localhost:8080/actuator/metrics/outbox.events.pending
 ## Ledger consumer (ledger-consumer)
 
 ```bash
-java -jar ledger-consumer/target/ledger-consumer-0.1.0-SNAPSHOT.jar   # http://localhost:8081/actuator/health
+java -jar ledger-consumer/target/ledger-consumer-0.1.0-SNAPSHOT-exec.jar   # http://localhost:8081/actuator/health
 ```
 
 * Consumer group **`ledger-service`**, 3 listener threads (one per partition), manual acknowledgement.
@@ -194,6 +196,27 @@ java -jar ledger-consumer/target/ledger-consumer-0.1.0-SNAPSHOT.jar   # http://l
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:29092 \
   --describe --group ledger-service
 ```
+
+## Fraud consumer (fraud-consumer)
+
+```bash
+java -jar fraud-consumer/target/fraud-consumer-0.1.0-SNAPSHOT-exec.jar   # http://localhost:8082/actuator/health
+```
+
+> **Educational rules, not real fraud detection.** They exist to demonstrate an independent consumer.
+
+* Consumer group **`fraud-service`**. It reads the same topic as the ledger, independently, with its own offsets.
+* Deterministic, configurable rules (`fraud.rules.*` in `application.yml`):
+
+| Rule | Fires when | Score |
+|---|---|---|
+| `LARGE_AMOUNT` | amount > 1,000.00 | +60 |
+| `VELOCITY` | account already had ≥ 5 transactions in the 10 minutes before (event time) | +40 |
+| `UNUSUAL_SIZE` | amount > 5 × account's average past amount (needs ≥ 3 past transactions) | +30 |
+
+  Score (capped at 100) ≥ 70 → `HIGH_RISK`, ≥ 40 → `REVIEW`, otherwise `LOW_RISK`. The rules that fired are stored in `reason`.
+* Results are advisory. They do **not** block the ledger (see design notes).
+* Metrics: `fraud.evaluations{decision}`, `fraud.events.duplicate`, `fraud.processing.duration`.
 
 ## Status
 

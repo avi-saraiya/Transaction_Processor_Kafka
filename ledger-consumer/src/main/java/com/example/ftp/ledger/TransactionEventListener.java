@@ -2,6 +2,7 @@ package com.example.ftp.ledger;
 
 import com.example.ftp.events.Topics;
 import com.example.ftp.events.TransactionCreatedEvent;
+import com.example.ftp.events.TransactionCreatedEventParser;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -27,12 +28,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class TransactionEventListener {
 
-    private final EventParser parser;
+    private final TransactionCreatedEventParser parser;
     private final LedgerService ledger;
     private final Timer processingTimer;
     private final Map<LedgerService.Outcome, Counter> outcomes = new EnumMap<>(LedgerService.Outcome.class);
 
-    public TransactionEventListener(EventParser parser, LedgerService ledger, MeterRegistry meters) {
+    public TransactionEventListener(TransactionCreatedEventParser parser, LedgerService ledger, MeterRegistry meters) {
         this.parser = parser;
         this.ledger = ledger;
         this.processingTimer = Timer.builder("ledger.processing.duration")

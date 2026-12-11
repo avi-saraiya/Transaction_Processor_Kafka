@@ -1,27 +1,24 @@
-package com.example.ftp.ledger;
+package com.example.ftp.events;
 
-import com.example.ftp.events.InvalidEventException;
-import com.example.ftp.events.TransactionCreatedEvent;
-import com.example.ftp.events.TransactionCreatedEventValidator;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Turns the raw Kafka value into a validated event. Records arrive as plain strings and are parsed
- * here, so a malformed payload becomes an explicit {@link InvalidEventException} and not an
- * opaque deserializer failure.
+ * Turns a raw Kafka record value into a validated {@link TransactionCreatedEvent}. Every consumer
+ * uses this one class, so they all accept and reject exactly the same payloads.
+ *
+ * <p>Records arrive as plain strings and are parsed here, which makes a malformed payload an
+ * explicit {@link InvalidEventException} (a permanent failure) instead of an opaque deserializer error.
  */
-@Component
-public class EventParser {
+public final class TransactionCreatedEventParser {
 
     private final JsonMapper json;
 
-    public EventParser(JsonMapper json) {
+    public TransactionCreatedEventParser(JsonMapper base) {
         // Tolerant reader: ignore fields we don't know. A producer may add optional fields in a
-        // compatible schema change without breaking older consumers.
-        this.json = json.rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+        // backward-compatible schema change without breaking consumers that have not been redeployed.
+        this.json = base.rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     }
 
     public TransactionCreatedEvent parse(String value) {

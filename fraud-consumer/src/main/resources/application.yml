@@ -1,3 +1,54 @@
 spring:
   application:
     name: fraud-consumer
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${POSTGRES_DB:ftp}
+    username: ${POSTGRES_USER:ftp}
+    password: ${POSTGRES_PASSWORD:ftp_local_dev_only}
+    hikari:
+      maximum-pool-size: 5
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      # A DIFFERENT group from the ledger ("ledger-service"), so it gets its own independent copy
+      # of the event stream and its own offsets.
+      group-id: fraud-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      properties:
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    listener:
+      ack-mode: manual
+      concurrency: ${FRAUD_CONCURRENCY:3}
+
+# Educational rules (deterministic, configurable). NOT real fraud detection.
+fraud:
+  rules:
+    large-amount:
+      threshold: 1000.00
+      score: 60
+    velocity:
+      window: PT10M
+      # Fires when the account already had at least this many transactions inside the window.
+      max-transactions: 5
+      score: 40
+    unusual-size:
+      # Fires when the amount exceeds `ratio` times the account's average past amount...
+      ratio: 5
+      # ...provided there is enough history to form a profile.
+      min-history: 3
+      score: 30
+  decision:
+    review-at: 40
+    high-risk-at: 70
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+server:
+  port: ${FRAUD_PORT:8082}

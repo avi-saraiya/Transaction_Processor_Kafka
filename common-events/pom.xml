@@ -9,5 +9,25 @@
         <version>0.1.0-SNAPSHOT</version>
     </parent>
     <artifactId>common-events</artifactId>
-    <description>Event contract (Kafka message DTOs + topic names) shared by producer and consumers. Plain Java, no Spring.</description>
+    <description>Event contract shared by producer and consumers: event DTOs, topic/header names,
+        consumer-side parsing and validation. No Spring dependency.</description>
+
+    <dependencies>
+        <!-- JSON parsing for the shared consumer-side parser. Version pinned by the Spring Boot BOM. -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 </project>
