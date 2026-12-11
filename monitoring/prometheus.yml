@@ -1,0 +1,39 @@
+# Prometheus scrape configuration (local, educational setup).
+global:
+  # Fast scrapes so experiments show changes within seconds. Production commonly uses 15-60s.
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: api-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["api-service:8080"]
+
+  # Consumers can be scaled (docker compose up --scale ledger-consumer=N). Docker's DNS returns one
+  # A record per replica, so DNS service discovery finds every instance automatically.
+  - job_name: ledger-consumer
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: ["ledger-consumer"]
+        type: A
+        port: 8081
+        refresh_interval: 5s
+
+  - job_name: fraud-consumer
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: ["fraud-consumer"]
+        type: A
+        port: 8082
+        refresh_interval: 5s
+
+  # Broker-side consumer-group lag. It keeps working when a consumer is DOWN, which is exactly when
+  # the consumer's own client-side lag metric disappears.
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

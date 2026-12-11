@@ -1,5 +1,6 @@
 package com.example.ftp.api.transaction;
 
+import com.example.ftp.api.web.RequestMetrics;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
@@ -23,9 +24,11 @@ public class TransactionController {
     public static final String REPLAY_HEADER = "Idempotent-Replayed";
 
     private final TransactionService service;
+    private final RequestMetrics metrics;
 
-    public TransactionController(TransactionService service) {
+    public TransactionController(TransactionService service, RequestMetrics metrics) {
         this.service = service;
+        this.metrics = metrics;
     }
 
     /**
@@ -40,8 +43,10 @@ public class TransactionController {
         TransactionResponse body = TransactionResponse.from(result.transaction());
         URI location = URI.create("/api/v1/transactions/" + body.transactionId());
         if (result.created()) {
+            metrics.record(RequestMetrics.Outcome.CREATED);
             return ResponseEntity.created(location).body(body);
         }
+        metrics.record(RequestMetrics.Outcome.REPLAYED);
         return ResponseEntity.status(HttpStatus.OK)
                 .location(location)
                 .header(REPLAY_HEADER, "true")

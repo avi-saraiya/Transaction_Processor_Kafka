@@ -1,0 +1,5 @@
+# Only the executable jars are needed in the Docker build context.
+*
+!api-service/target/api-service-*-exec.jar
+!ledger-consumer/target/ledger-consumer-*-exec.jar
+!fraud-consumer/target/fraud-consumer-*-exec.jar

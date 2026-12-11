@@ -25,12 +25,19 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
+    private final RequestMetrics metrics;
+
+    public ApiExceptionHandler(RequestMetrics metrics) {
+        this.metrics = metrics;
+    }
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
                 "Request validation failed");
         problem.setTitle("Invalid request");
+        metrics.record(RequestMetrics.Outcome.INVALID);
         List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
                 .map(fe -> Map.of("field", fe.getField(),
                         "message", String.valueOf(fe.getDefaultMessage())))
@@ -48,6 +55,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 "Malformed request body: check JSON syntax, field types, enum values (type: DEBIT|CREDIT), "
                         + "ISO-8601 timestamps, and that no unknown fields are present");
         problem.setTitle("Malformed request");
+        metrics.record(RequestMetrics.Outcome.MALFORMED);
         return ResponseEntity.badRequest().body(problem);
     }
 
@@ -55,6 +63,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail conflict(ConflictException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
         problem.setTitle("Conflict");
+        metrics.record(RequestMetrics.Outcome.CONFLICT);
         return problem;
     }
 
@@ -62,6 +71,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail unprocessable(UnprocessableTransactionException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
         problem.setTitle("Unprocessable transaction");
+        metrics.record(RequestMetrics.Outcome.UNPROCESSABLE);
         return problem;
     }
 

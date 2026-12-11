@@ -76,7 +76,9 @@ public class OutboxPublisher {
                 .description("Outbox events parked after exhausting max attempts").register(meters);
         Gauge.builder("outbox.events.pending", outbox, OutboxRepository::countPending)
                 .description("Unpublished, non-parked outbox rows (publisher backlog)").register(meters);
-        Gauge.builder("outbox.events.parked", outbox, OutboxRepository::countParked)
+        // Not "outbox.events.parked": Prometheus would map it to the same base name as the counter
+        // outbox.events.parked.total (outbox_events_parked), and the registry would silently drop it.
+        Gauge.builder("outbox.parked.rows", outbox, OutboxRepository::countParked)
                 .description("Parked outbox rows awaiting operator action").register(meters);
         Gauge.builder("outbox.oldest.pending.age.seconds", outbox, OutboxRepository::oldestPendingAgeSeconds)
                 .description("Age of the oldest unpublished outbox row").register(meters);

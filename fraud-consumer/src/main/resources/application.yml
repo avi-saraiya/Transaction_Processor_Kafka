@@ -63,7 +63,20 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      # Every metric carries the service name, so dashboards can tell services apart.
+      # (Low cardinality: never tag metrics with transaction or account IDs.)
+      application: ${spring.application.name}
+    distribution:
+      # Publish histogram buckets so Prometheus can compute p50/p95/p99 ACROSS instances
+      # (pre-computed percentiles cannot be aggregated).
+      percentiles-histogram:
+        "[fraud.processing.duration]": true
+      slo:
+        # Extra bucket boundaries around our latency targets.
+        "[fraud.processing.duration]": 10ms,50ms,100ms,250ms,500ms,1s,2s,5s
 
 server:
   port: ${FRAUD_PORT:8082}

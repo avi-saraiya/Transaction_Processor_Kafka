@@ -64,6 +64,9 @@ docker compose down -v        # stop AND delete all local data
 |---|---|---|
 | PostgreSQL 17.12 | `localhost:5433` (db/user `ftp`) | Host port 5433 avoids clashing with a local Postgres; set `POSTGRES_PORT` to change it |
 | Kafka 4.2.2 (KRaft) | `localhost:9092` | Containers use `kafka:29092` |
+| api-service | `localhost:8080` | ledger/fraud consumers publish no host ports (scalable) |
+| Prometheus v3.5.5 (LTS) | `localhost:9090` | |
+| Grafana 13.3.3 | `localhost:3000` | |
 
 > **Single broker = no broker fault tolerance.** Topics use replication factor 1. If the broker
 > stops, Kafka is unavailable until it restarts. Multi-broker replication is out of scope.
@@ -258,6 +261,30 @@ The end-to-end suite runs the actual executable jars as separate processes again
 It covers the full flow, client retries, overdraft rejection, a Kafka outage, a ledger `SIGKILL` and an API
 `SIGKILL` with unpublished outbox rows. See [docs/testing.md](docs/testing.md) for the suite structure and the
 full list of failure scenarios covered. CI: `.github/workflows/ci.yml` (unit job, then full job).
+
+## Running the whole system with Docker Compose
+
+```bash
+mvn package -DskipTests              # builds the executable jars that the images copy
+docker compose up -d --build         # Postgres, Kafka, topics, 3 apps, kafka-exporter, Prometheus, Grafana
+./scripts/generate-transactions.sh   # synthetic traffic (mix of valid, retried, invalid, overdraft)
+```
+
+| | URL |
+|---|---|
+| API | http://localhost:8080/api/v1/transactions |
+| Grafana dashboard | http://localhost:3000 (anonymous view) |
+| Prometheus | http://localhost:9090 |
+
+To run the apps from an IDE instead, start only the infrastructure: `docker compose up -d postgres kafka kafka-init`.
+
+## Monitoring
+
+Metrics via Micrometer → Prometheus → a provisioned Grafana dashboard covering API rate and latency, outbox
+backlog, consumer throughput, consumer lag (broker side via kafka-exporter, and client side), processing
+latency, retries and dead letters. In Docker, logs are structured JSON (ECS) with `transactionId` and
+`eventId` fields. Reproducible failures: `./scripts/demo-failure.sh poison|db-lock|ledger-down|kafka-down`.
+See [docs/observability.md](docs/observability.md) for the metric catalogue (native vs custom).
 
 ## Status
 

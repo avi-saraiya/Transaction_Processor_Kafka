@@ -29,8 +29,12 @@ class PartitionLimitTest {
         List<? extends KafkaMessageListenerContainer<?, ?>> consumers = concurrent.getContainers();
         assertThat(consumers).hasSize(4);
 
-        await().atMost(Duration.ofSeconds(30)).until(() -> consumers.stream()
-                .mapToInt(c -> assigned(c).size()).sum() == 3);
+        // Wait for the SETTLED assignment. With the cooperative-sticky assignor the first consumer to
+        // join briefly owns all 3 partitions, and incremental rebalances then spread them out. Waiting
+        // only for "3 assigned in total" passed in that transient state (a real flaky failure).
+        await().atMost(Duration.ofSeconds(60)).until(() ->
+                consumers.stream().filter(c -> assigned(c).size() == 1).count() == 3
+                        && consumers.stream().mapToInt(c -> assigned(c).size()).sum() == 3);
 
         assertThat(consumers.stream().filter(c -> assigned(c).isEmpty()).count())
                 .as("consumers with no partition").isEqualTo(1);

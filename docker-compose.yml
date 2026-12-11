@@ -74,6 +74,126 @@ services:
     entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
     restart: "no"
 
+  # ---------------------------------------------------------------------------------------------
+  # Applications. Build the jars first:  mvn package -DskipTests   then   docker compose up -d --build
+  # To run the apps from your IDE/host instead, start only the infrastructure:
+  #   docker compose up -d postgres kafka kafka-init
+  # ---------------------------------------------------------------------------------------------
+  api-service:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        JAR_FILE: api-service/target/api-service-0.1.0-SNAPSHOT-exec.jar
+    image: ftp/api-service:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment: &app-env
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-ftp}
+      POSTGRES_USER: ${POSTGRES_USER:-ftp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ftp_local_dev_only}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # JSON (Elastic Common Schema) log lines, one per event: machine-searchable, MDC fields included.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    ports:
+      - "${API_PORT:-8080}:8080"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # Consumers publish no host ports, so they can be scaled (--scale ledger-consumer=N) without port
+  # clashes. Prometheus reaches every replica on the compose network.
+  ledger-consumer:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        JAR_FILE: ledger-consumer/target/ledger-consumer-0.1.0-SNAPSHOT-exec.jar
+    image: ftp/ledger-consumer:local
+    depends_on:
+      api-service:
+        condition: service_healthy   # api-service runs the Flyway migrations
+    environment: *app-env
+    expose: ["8081"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  fraud-consumer:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        JAR_FILE: fraud-consumer/target/fraud-consumer-0.1.0-SNAPSHOT-exec.jar
+    image: ftp/fraud-consumer:local
+    depends_on:
+      api-service:
+        condition: service_healthy
+    environment: *app-env
+    expose: ["8082"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------------------------
+  # Observability
+  # ---------------------------------------------------------------------------------------------
+  # Consumer-group lag measured from the BROKER side (works even while a consumer is down).
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    command: ["--kafka.server=kafka:29092"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    depends_on: [prometheus]
+    environment:
+      # Local, non-secret defaults. Anonymous users can VIEW dashboards.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin_local_dev_only}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/transaction-platform.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+
 volumes:
   postgres-data:
   kafka-data:
+  prometheus-data:
+  grafana-data:

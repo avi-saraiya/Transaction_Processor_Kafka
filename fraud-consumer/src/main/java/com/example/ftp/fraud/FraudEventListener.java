@@ -8,6 +8,7 @@ import io.micrometer.core.instrument.Timer;
 import java.util.EnumMap;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.slf4j.MDC;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
@@ -43,9 +44,22 @@ public class FraudEventListener {
 
     @KafkaListener(topics = Topics.TRANSACTIONS_CREATED)
     public void onTransactionCreated(ConsumerRecord<String, String> record, Acknowledgment ack) {
-        var result = processingTimer.record(() ->
-                fraud.evaluate(parser.parse(record.value()), record.partition(), record.offset()));
-        ack.acknowledge(); // the DB transaction has committed
-        result.ifPresentOrElse(a -> decisions.get(a.decision()).increment(), duplicates::increment);
+        MDC.put("kafka.partition", Integer.toString(record.partition()));
+        MDC.put("kafka.offset", Long.toString(record.offset()));
+        try {
+            var result = processingTimer.record(() -> {
+                var event = parser.parse(record.value());
+                MDC.put("transactionId", event.transactionId());
+                MDC.put("eventId", event.eventId());
+                return fraud.evaluate(event, record.partition(), record.offset());
+            });
+            ack.acknowledge(); // the DB transaction has committed
+            result.ifPresentOrElse(a -> decisions.get(a.decision()).increment(), duplicates::increment);
+        } finally {
+            MDC.remove("kafka.partition");
+            MDC.remove("kafka.offset");
+            MDC.remove("transactionId");
+            MDC.remove("eventId");
+        }
     }
 }
