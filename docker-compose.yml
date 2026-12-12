@@ -69,6 +69,8 @@ services:
     environment:
       BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_BIN: /opt/kafka/bin
+      # Experiment C uses a clean environment with more partitions: TOPIC_PARTITIONS=6
+      PARTITIONS: ${TOPIC_PARTITIONS:-3}
     volumes:
       - ./scripts/create-topics.sh:/scripts/create-topics.sh:ro
     entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
@@ -122,7 +124,10 @@ services:
     depends_on:
       api-service:
         condition: service_healthy   # api-service runs the Flyway migrations
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # Listener threads per instance. Experiments set 1, so "instances" equals "parallel consumers".
+      LEDGER_CONCURRENCY: ${LEDGER_CONCURRENCY:-3}
     expose: ["8081"]
     mem_limit: 512m
     healthcheck:
@@ -142,7 +147,9 @@ services:
     depends_on:
       api-service:
         condition: service_healthy
-    environment: *app-env
+    environment:
+      <<: *app-env
+      FRAUD_CONCURRENCY: ${FRAUD_CONCURRENCY:-3}
     expose: ["8082"]
     mem_limit: 512m
     healthcheck:
