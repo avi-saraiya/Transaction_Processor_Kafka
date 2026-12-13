@@ -9,8 +9,8 @@ Times are Maven's reported totals on the development machine (16 cores, WSL2) an
 
 | Suite | Command | Needs Docker | Approx. time |
 |---|---|---|---|
-| Everything | `mvn verify` | yes | ~3.5 min (118 tests) |
-| Unit only | `mvn verify -DexcludedGroups=integration,e2e` | **no** | ~30 s (58 tests) |
+| Everything | `mvn verify` | yes | ~3 min (124 tests) |
+| Unit only | `mvn verify -DexcludedGroups=integration,e2e` | **no** | ~30 s (64 tests, incl. 6 load-generator) |
 | Integration only | `mvn verify -Dgroups=integration` | yes | ~2 min (54 tests) |
 | End-to-end only | `mvn -pl e2e-tests -am verify -Dgroups=e2e` | yes | ~1 min (6 scenarios) |
 | One module | `mvn -pl ledger-consumer -am verify` | yes | ~1 min |

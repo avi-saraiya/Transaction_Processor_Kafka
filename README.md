@@ -286,6 +286,14 @@ latency, retries and dead letters. In Docker, logs are structured JSON (ECS) wit
 `eventId` fields. Reproducible failures: `./scripts/demo-failure.sh poison|db-lock|ledger-down|kafka-down`.
 See [docs/observability.md](docs/observability.md) for the metric catalogue (native vs custom).
 
+## Performance and failure experiments
+
+A rate-controlled synthetic load generator (`load-generator`) plus `scripts/run-experiment.sh` reproduce the
+experiments: baseline throughput, consumer scaling, partition count, consumer crash and duplicate delivery. Latency
+and throughput are computed in PostgreSQL from server-side timestamps, and `scripts/verify-ledger.sh` checks the
+ledger invariants after each one. Broker failure is **not** tested (single broker). Results, method and limitations
+(single-machine, small-sample measurements) are in [docs/experiments.md](docs/experiments.md).
+
 ## Status
 
 Built milestone by milestone. Sections below are completed as each milestone lands.

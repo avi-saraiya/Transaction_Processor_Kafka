@@ -165,6 +165,18 @@ case "${1:-}" in
     # and only those throwaway volumes are removed afterwards.
     log "stopping (not removing) the main stack"
     docker compose stop >/dev/null 2>&1
+    # Lesson: an interrupted run once left a throwaway project behind (crash-looping exporter, orphan
+    # volumes) and the main stack stopped. Whatever happens, remove the throwaway project and restart main.
+    cleanup_c() {
+      if [[ -n "${COMPOSE_PROJECT_NAME:-}" ]]; then
+        log "cleanup: removing throwaway environment '$COMPOSE_PROJECT_NAME'"
+        docker compose down -v >/dev/null 2>&1 || true
+        unset COMPOSE_PROJECT_NAME
+      fi
+      log "cleanup: restarting the main stack (data intact)"
+      docker compose start >/dev/null 2>&1 || true
+    }
+    trap cleanup_c EXIT
     for parts in 3 6; do
       export COMPOSE_PROJECT_NAME="ftp-expc-p${parts}"
       log "fresh throwaway environment '$COMPOSE_PROJECT_NAME' with $parts partitions"
@@ -178,8 +190,10 @@ case "${1:-}" in
       docker compose down -v >/dev/null 2>&1
       unset COMPOSE_PROJECT_NAME
     done
+    trap - EXIT
     log "restarting the main stack (data intact)"
     docker compose start >/dev/null 2>&1
+    until docker compose ps api-service 2>/dev/null | grep -q healthy; do sleep 2; done
     ;;
 
   D)

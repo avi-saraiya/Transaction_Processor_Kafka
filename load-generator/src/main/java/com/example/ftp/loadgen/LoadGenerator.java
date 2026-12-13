@@ -64,6 +64,12 @@ public final class LoadGenerator {
                     Integer.parseInt(a.getOrDefault("max-in-flight", "64")),
                     a.getOrDefault("run-id", "run-" + Instant.now().getEpochSecond()),
                     Long.parseLong(a.getOrDefault("seed", "42")));
+            // Zero/negative values would divide by zero (rate, accounts) or block forever (max-in-flight).
+            if (c.count < 1 || c.rate <= 0 || c.accounts < 1 || c.accountOffset < 0 || c.maxInFlight < 1
+                    || c.debitRatio < 0 || c.debitRatio > 1) {
+                throw new IllegalArgumentException(
+                        "count, rate, accounts, max-in-flight must be positive; account-offset >= 0; debit-ratio in [0,1]");
+            }
             if (c.accountOffset + c.accounts > 2000) {
                 throw new IllegalArgumentException("Only synthetic accounts acct-1000..acct-2999 exist");
             }

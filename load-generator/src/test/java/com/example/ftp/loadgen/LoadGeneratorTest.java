@@ -49,6 +49,14 @@ class LoadGeneratorTest {
     }
 
     @Test
+    void refusesValuesThatWouldDivideByZeroOrBlockForever() {
+        for (String bad : List.of("--rate=0", "--accounts=0", "--max-in-flight=0", "--count=0",
+                "--account-offset=-1", "--debit-ratio=1.5")) {
+            assertThatThrownBy(() -> config(bad)).as(bad).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void percentileIsNearestRank() {
         List<Long> sorted = List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);
         assertThat(LoadGenerator.percentile(sorted, 50)).isEqualTo(5);
