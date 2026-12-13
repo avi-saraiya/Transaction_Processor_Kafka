@@ -16,7 +16,48 @@ Java 21, Spring Boot, Apache Kafka and PostgreSQL.
 * Observability with Micrometer, Prometheus and Grafana
 * Measured performance and failure experiments
 
-See [docs/architecture.md](docs/architecture.md) for the architecture.
+## Architecture
+
+```text
+  Client / load-generator
+          │ HTTP POST /api/v1/transactions
+          ▼
+  ┌─────────────── api-service ────────────────┐
+  │ validate → idempotency check →              │
+  │ ONE DB transaction: transactions + outbox   │──────► PostgreSQL (ftp)
+  │ outbox publisher: claim → send → record     │          transactions, outbox_events,
+  └──────────────────────┬──────────────────────┘          accounts, ledger_entries,
+                         │ key = accountId                  fraud_results
+                         ▼
+          Kafka topic transactions.created (3 partitions)
+               │                              │
+   group ledger-service              group fraud-service
+   (ledger-consumer)                 (fraud-consumer)
+   entry + balance + status          fraud score + reason
+   in ONE DB transaction,            (advisory), ack after commit
+   ack after commit
+               │  failed after retries / permanent error
+               ▼
+     transactions.created.DLT ──► scripts/replay-dlt.sh (runbook)
+
+  /actuator/prometheus (all apps) + kafka-exporter ──► Prometheus ──► Grafana
+```
+
+Per-transaction status: `ACCEPTED` (stored) → `PENDING_PROCESSING` (published to Kafka) → `PROCESSED` /
+`REJECTED` (ledger) or `PROCESSING_FAILED` (dead-lettered). More detail: [docs/architecture.md](docs/architecture.md);
+the reasons behind each choice: [docs/decisions/](docs/decisions/README.md).
+
+## Technology stack
+
+| Area | Choice |
+|---|---|
+| Language / framework | Java 21, Spring Boot 4.1.3 (Spring Kafka, Spring JDBC, Actuator), Jackson 3 |
+| Messaging | Apache Kafka 4.2.2, KRaft mode, single broker |
+| Database | PostgreSQL 17.12, Flyway migrations, explicit SQL (no JPA) |
+| Testing | JUnit 5, AssertJ, Awaitility, Testcontainers 2 (real Postgres and Kafka), end-to-end tests with real app processes |
+| Observability | Micrometer, Prometheus v3.5.5, Grafana 13.3.3, kafka-exporter v1.9.0, ECS JSON logs |
+| Runtime | Docker Compose; Eclipse Temurin 21 JRE images (non-root) |
+| Build / CI | Maven 3.9 multi-module; GitHub Actions workflow (`.github/workflows/ci.yml`) |
 
 ## Repository layout
 
@@ -29,9 +70,10 @@ ledger-consumer/     Consumer group "ledger-service": simulated account ledger
 fraud-consumer/      Consumer group "fraud-service": educational fraud rules
 load-generator/      Synthetic workload generator for experiments
 e2e-tests/           End-to-end tests: the three real apps as processes + Testcontainers
-scripts/             Topic creation, load and replay scripts
+scripts/             Topic creation, traffic, failure demos, DLT replay, experiments, ledger invariant check
 monitoring/          Prometheus and Grafana configuration
-docs/                Architecture, decision records, experiments, interview notes
+docker/              Shared Dockerfile for the three applications
+docs/                Architecture, decision records, testing, observability, experiments, runbook, interview notes
 ```
 
 ## Prerequisites
@@ -53,7 +95,7 @@ mvn package -DskipTests          # runnable jars: <module>/target/<module>-0.1.0
 ## Local infrastructure (Docker Compose)
 
 ```bash
-docker compose up -d          # PostgreSQL + Kafka (KRaft) + one-shot topic creation
+docker compose up -d postgres kafka kafka-init   # infrastructure only: PostgreSQL + Kafka (KRaft) + topic creation
 docker compose ps -a          # postgres/kafka "healthy", kafka-init "exited (0)"
 ./scripts/smoke-test-kafka.sh # connectivity, produce/consume round-trip, psql check
 docker compose down           # stop (data kept in named volumes)
@@ -91,8 +133,10 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 
 ## Transaction API (api-service)
 
+Runs on `http://localhost:8080` as part of the full Compose stack (below), or on its own from the host:
+
 ```bash
-docker compose up -d
+docker compose up -d postgres kafka kafka-init
 mvn -pl api-service -am package -DskipTests
 java -jar api-service/target/api-service-0.1.0-SNAPSHOT-exec.jar     # http://localhost:8080
 ```
@@ -251,7 +295,7 @@ Metrics: `consumer.retries`, `consumer.dead.letters{classification}`.
 ## Testing
 
 ```bash
-mvn verify                                      # everything (~3.5 min, needs Docker)
+mvn verify                                      # everything: 124 tests (~3 min, needs Docker)
 mvn verify -DexcludedGroups=integration,e2e     # unit tests only (~30 s, no Docker)
 mvn verify -Dgroups=integration                 # integration tests (Testcontainers)
 mvn -pl e2e-tests -am verify -Dgroups=e2e       # end-to-end (~1 min): 3 real app processes + containers
@@ -278,6 +322,15 @@ docker compose up -d --build         # Postgres, Kafka, topics, 3 apps, kafka-ex
 
 To run the apps from an IDE instead, start only the infrastructure: `docker compose up -d postgres kafka kafka-init`.
 
+Stopping and scaling:
+
+```bash
+docker compose stop                               # stop everything, keep containers and data
+docker compose down                               # remove containers, keep data (named volumes)
+docker compose down -v                            # remove containers AND all data (Postgres, Kafka, Prometheus, Grafana)
+docker compose up -d --scale ledger-consumer=2    # more ledger instances (useful up to the partition count, 3)
+```
+
 ## Monitoring
 
 Metrics via Micrometer → Prometheus → a provisioned Grafana dashboard covering API rate and latency, outbox
@@ -294,6 +347,64 @@ and throughput are computed in PostgreSQL from server-side timestamps, and `scri
 ledger invariants after each one. Broker failure is **not** tested (single broker). Results, method and limitations
 (single-machine, small-sample measurements) are in [docs/experiments.md](docs/experiments.md).
 
-## Status
+```bash
+mvn package -DskipTests && docker compose up -d --build
+./scripts/run-experiment.sh env | A | B | C | D | F     # see the script header for each experiment
+./scripts/verify-ledger.sh
+```
 
-Built milestone by milestone. Sections below are completed as each milestone lands.
+Measured on one laptop (16 logical CPUs, WSL2, Docker); single runs for B and C, so treat them as indicative:
+
+| Experiment | Result |
+|---|---|
+| Baseline, 200 tx/s offered | Kept up (201.1 / 198.8 tx/s); end-to-end p95 154.1 / 121.1 ms (warm runs); 0 errors |
+| Saturation | ≈ 277 tx/s end to end, limited by the outbox publisher (the backlog builds in the outbox, not in Kafka) |
+| 1 / 2 / 3 / 4 ledger consumers (drain test) | 316.0 / 402.8 / 363.5 / 349.7 tx/s; the 4th consumer had no partition |
+| Same, `synchronous_commit=off` (diagnostic only) | 830.1 tx/s for 3 consumers: the shared limit is PostgreSQL commit latency |
+| 3 vs 6 partitions | 720.0 vs 684.4 tx/s (no gain); 0 per-account ordering violations |
+| SIGKILL 1 of 2 consumers | Survivor took over after the 45 s session timeout; 6000/6000 processed; no duplicates or losses |
+| 1000 duplicate events | 0 new ledger entries, balance total unchanged, 1000 duplicates counted per consumer |
+| Broker failure | **Not tested** (single broker) |
+
+## Known limitations
+
+- **Educational simulation, not a payment system.** Synthetic data only, no authentication, authorisation or TLS, and not production-ready.
+- **Single Kafka broker, replication factor 1:** no broker fault tolerance; a broker or volume loss loses availability or data ([ADR 0006](docs/decisions/0006-single-broker-local-deployment.md)).
+- **One shared PostgreSQL database** for all services: coupling, and a shared commit bottleneck ([ADR 0009](docs/decisions/0009-shared-database-owned-by-api.md)).
+- **Fraud is advisory and post hoc.** It cannot stop a `HIGH_RISK` transaction from being applied, and the rules are simple and deterministic.
+- **Single-entry ledger**, not double-entry accounting.
+- **Ordering under partial outbox failure:** if one event for an account fails to publish and a later one succeeds, the later one reaches Kafka first.
+- **Blocking retries** delay the other accounts on the same partition; a long database outage dead-letters every event in that window, and each then needs a replay.
+- **A hard-crashed consumer's partitions stall** until the session timeout (45 s) expires.
+- Idempotency keys and outbox rows are never expired or archived.
+- The CI workflow exists but has not been run against a hosted runner yet.
+- Performance results come from a single laptop with small samples.
+
+## Future improvements
+
+Each should solve a measured or documented problem, not just add technology:
+
+| Improvement | Problem it addresses |
+|---|---|
+| Batch several events per DB transaction in the ledger | Commit latency was the measured throughput limit (M9 B-diag) |
+| Change data capture (Debezium) instead of polling the outbox | Removes polling delay and the measured ≈ 277 tx/s publisher ceiling |
+| 3-broker cluster, RF=3, `min.insync.replicas=2`, plus the broker-failure experiment | No replication today ([ADR 0007](docs/decisions/0007-moving-to-multiple-brokers.md)) |
+| Schema Registry with Avro/Protobuf and compatibility checks | Event evolution currently relies on a tolerant reader plus `schemaVersion` |
+| Per-account ordered outbox publishing | Ordering under partial publish failure |
+| Synchronous pre-authorisation, or a hold/reversal flow from fraud results | Fraud can't block transactions |
+| Double-entry ledger | Stronger accounting model |
+| Distributed tracing (OpenTelemetry, context in Kafka headers) | One transaction's path across services can only be followed through logs today |
+| Prometheus alert rules (outbox age, lag growth, parked rows, dead letters) | Dashboards need someone watching |
+| Authentication, rate limiting, TLS/SASL for Kafka | Security is out of scope today |
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Components, data flow, key properties |
+| [docs/decisions/](docs/decisions/README.md) | Architecture decision records (Kafka, keys, outbox, idempotency, groups, brokers, retries, database) |
+| [docs/testing.md](docs/testing.md) | Test suites, commands and the failure-scenario coverage map |
+| [docs/observability.md](docs/observability.md) | Metric catalogue, dashboard, logs |
+| [docs/experiments.md](docs/experiments.md) | Performance and failure experiments: method, results, limitations |
+| [docs/runbooks/dead-letter-replay.md](docs/runbooks/dead-letter-replay.md) | Diagnosing and replaying dead-lettered events |
+| [docs/interview.md](docs/interview.md) | Explaining the system in 30 seconds, 2 minutes and 5 minutes; trade-offs; likely questions |
